@@ -70,11 +70,84 @@ corpus fertility benchmark).
 
 ## Model
 
-[`model_gdn/`](model_gdn) is the Ülgen language model: a ~140M-parameter (≈91M without
-embeddings) decoder-only Turkish LM using the 64k tokenizer. Every fourth layer is
-Multi-head Latent Attention, the other three are Gated DeltaNet (the Qwen3.8-Next hybrid
-layout), trained with Muon. See [`model_gdn/README.md`](model_gdn/README.md) for the
-architecture, data preparation and training commands (Mac or Colab).
+[`model_gdn/`](model_gdn) is the Ülgen language model: a **140.1M-parameter** (91.0M
+without embeddings) decoder-only Turkish LM built from scratch in PyTorch on the 64k
+tokenizer. It uses Qwen3.8-Next's hybrid layout: **three Gated DeltaNet layers for every
+full-attention layer**.
+
+### Layer layout
+
+```
+tokens ─► embedding (64,000 × 768, tied with LM head)
+          │
+          ├─ layer  0  GDN ┐
+          ├─ layer  1  GDN │ ×3 repeats
+          ├─ layer  2  GDN │
+          ├─ layer  3  MLA ┘   (layers 3, 7, 11 are attention; the other 9 are GDN)
+          │   ...
+          ├─ layer 11  MLA
+          │
+          └─ final RMSNorm ─► LM head ─► next-token logits
+```
+
+Every layer has the same pre-norm residual shape; only the token mixer changes:
+
+```
+x = x + Mixer(RMSNorm(x))      # Mixer = Gated DeltaNet or MLA
+x = x + SwiGLU(RMSNorm(x))
+```
+
+### Components
+
+| Part | What it is | Details |
+|---|---|---|
+| **Gated DeltaNet** (9 layers) | Linear-time recurrent mixer with a fixed-size memory | 6 heads × 128-dim; each head keeps a 128 × 128 state `S`, updated per token as `S_t = a_t (I − b_t k_t k_tᵀ) S_{t−1} + b_t k_t v_tᵀ`, read as `y_t = S_tᵀ q_t`. Short causal conv (size 4) + SiLU on q/k/v, L2-normalized q/k, learned decay `a_t` and write strength `b_t`, sigmoid output gate. No positional encoding. |
+| **Multi-head Latent Attention** (3 layers) | Full causal softmax attention with a compressed KV cache | 12 heads; head = 64 content + 32 RoPE dims, values 64. K/V come from a 256-dim latent, queries from a 384-dim latent; one RoPE key shared across heads. Elementwise sigmoid gate on the output. |
+| **SwiGLU FFN** (every layer) | Gated feed-forward | 768 → 2048 → 768 |
+| **RMSNorm** | Pre-norm before each sublayer and before the LM head | Zero-centered gain: stored as `w`, applied as `1 + w` |
+| **Embedding / LM head** | Tied weights | 64,000 × 768 |
+
+GDN layers are cheap and their generation cache stays a fixed size at any context
+length. The MLA layers give exact lookup of any earlier token, which a fixed-size
+memory can't do. Setting `full_attn_every = 1` in [`config.py`](model_gdn/config.py)
+turns every layer into MLA for an all-attention comparison.
+
+### Parameters
+
+| Group | Count | Params |
+|---|--:|--:|
+| Gated DeltaNet blocks (mixer 2.97M + FFN 4.72M) | 9 | 69.2M |
+| MLA blocks (mixer 2.53M + FFN 4.72M) | 3 | 21.8M |
+| Token embedding = LM head (tied) | 1 | 49.2M |
+| **Total** | | **140.1M** |
+
+### Configuration
+
+| Setting | Value |
+|---|---|
+| `d_model` / layers | 768 / 12 |
+| Vocabulary | 64,000 (`tokenizers/turkish-unigram-64k`) |
+| Context length | 1,024 tokens (RoPE θ = 10,000; YaRN available for extension) |
+| GDN heads × head dim | 6 × 128 |
+| MLA heads / KV latent / Q latent | 12 / 256 / 384 |
+| FFN hidden | 2,048 |
+| Dropout | 0 |
+
+### Training
+
+- **Optimizer:** Muon for the 2-D weight matrices inside the blocks (91M params),
+  AdamW for the embedding and norm gains. lr 6e-4 with warmup, then cosine decay to 6e-5;
+  weight decay 0.1; gradient clip 1.0.
+- **Precision:** bf16 autocast on CUDA, fp32 on Apple MPS.
+- **GDN kernel:** [flash-linear-attention](https://github.com/fla-org/flash-linear-attention)
+  Triton kernel on CUDA; a chunked pure-PyTorch kernel (checked against the token-by-token
+  reference) everywhere else.
+- **Data:** vngrs-web-corpus tokenized into whole documents separated by `</s>`, about 5B
+  tokens at the default sampling. The suggested Colab run is 20k steps × 262k tokens ≈ 5.2B
+  tokens, roughly one epoch.
+
+See [`model_gdn/README.md`](model_gdn/README.md) for data preparation, training and
+generation commands on a Mac or Colab.
 
 ## License / attribution
 

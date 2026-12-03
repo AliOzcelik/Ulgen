@@ -1,2 +1,8 @@
 __pycache__/
 *.pyc
+.DS_Store
+# training data and checkpoints (large, regenerate with model_gdn/prepare_data.py and train.py)
+data/
+checkpoints*/
+*.pt
+*.bin

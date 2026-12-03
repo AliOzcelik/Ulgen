@@ -68,6 +68,14 @@ add/remove models). Gated models (Llama, Gemma, Mistral) load only after
 `compare_tokenizers.py` is a CLI for the same comparison (single-text HTML report or a
 corpus fertility benchmark).
 
+## Model
+
+[`model_gdn/`](model_gdn) is the Ülgen language model: a ~140M-parameter (≈91M without
+embeddings) decoder-only Turkish LM using the 64k tokenizer. Every fourth layer is
+Multi-head Latent Attention, the other three are Gated DeltaNet (the Qwen3.8-Next hybrid
+layout), trained with Muon. See [`model_gdn/README.md`](model_gdn/README.md) for the
+architecture, data preparation and training commands (Mac or Colab).
+
 ## License / attribution
 
 The tokenizers were trained on **vngrs-web-corpus** (CC-BY-NC-SA-4.0: non-commercial,

@@ -142,23 +142,26 @@ turns every layer into MLA for an all-attention comparison.
 - **GDN kernel:** [flash-linear-attention](https://github.com/fla-org/flash-linear-attention)
   Triton kernel on CUDA; a chunked pure-PyTorch kernel (checked against the token-by-token
   reference) everywhere else.
-- **Data:** a ~50/50 mix of about 5.1B tokens, tokenized into whole documents separated
-  by `</s>`:
-  [vngrs-web-corpus](https://huggingface.co/datasets/vngrs/vngrs-web-corpus) (cleaned
-  OSCAR + mC4, every 10th row group, ~2.5B tokens) and
+- **Data:** about 6.5B tokens before duplicate removal, from three corpora, tokenized into
+  whole documents separated by `</s>`:
+  [BellaTurca](https://huggingface.co/datasets/turkish-nlp-suite/BellaTurca)
+  (akademik-derlem + ozenli-derlem, ~1.4B tokens),
   [tascib/turkish-llm-dataset](https://huggingface.co/datasets/tascib/turkish-llm-dataset)
-  (BellaTurca + Cosmos + FineWeb-2 Turkish, deduplicated; 100 evenly spaced files, ~2.6B
-  tokens). The suggested Colab run is 20k steps × 262k tokens ≈ 5.2B tokens, roughly one
-  epoch. [`colab_pretrain.py`](colab_pretrain.py) runs the whole pipeline in Colab cells.
+  (BellaTurca + Cosmos + FineWeb-2 Turkish; 100 evenly spaced files, ~2.6B tokens) and
+  [vngrs-web-corpus](https://huggingface.co/datasets/vngrs/vngrs-web-corpus) (cleaned OSCAR +
+  mC4, every 10th row group, ~2.5B tokens). Before tokenization, repeated documents and every
+  repeated sentence of 20+ characters are removed across all sources and both splits (the
+  first copy is kept). The suggested Colab run is 20k steps × 262k tokens ≈ 5.2B tokens.
+  [`colab_pretrain.py`](colab_pretrain.py) runs the whole pipeline in Colab cells.
 
 See [`model_gdn/README.md`](model_gdn/README.md) for data preparation, training and
 generation commands on a Mac or Colab.
 
 ## License / attribution
 
-The model's pretraining data also includes **tascib/turkish-llm-dataset** (CC-BY-SA-4.0;
-its sources BellaTurca, Cosmos-Turkish-Corpus and FineWeb-2 keep their own terms, FineWeb-2
-being ODC-By 1.0). Combined with vngrs-web-corpus (below), trained models are for
+The model's pretraining data also includes **BellaTurca** (CC-BY-SA-4.0) and
+**tascib/turkish-llm-dataset** (CC-BY-SA-4.0; its sources BellaTurca, Cosmos-Turkish-Corpus
+and FineWeb-2 keep their own terms, FineWeb-2 being ODC-By 1.0). Combined with vngrs-web-corpus (below), trained models are for
 non-commercial use.
 
 The tokenizers were trained on **vngrs-web-corpus** (CC-BY-NC-SA-4.0: non-commercial,

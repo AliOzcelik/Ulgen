@@ -3,10 +3,12 @@
 #
 # Model:     model_gdn/ (140.1M params, 9 Gated DeltaNet + 3 MLA layers)
 # Tokenizer: tokenizers/turkish-unigram-64k (64,000 vocab)
-# Data:      two Hugging Face corpora, mixed ~50/50 (~5.1B tokens by default):
-#              - vngrs/vngrs-web-corpus      (cleaned OSCAR + mC4)
-#              - tascib/turkish-llm-dataset  (BellaTurca + Cosmos + FineWeb-2 Turkish,
-#                                             cleaned and deduplicated)
+# Data:      three Hugging Face corpora (~6.5B tokens before duplicate removal):
+#              - turkish-nlp-suite/BellaTurca (akademik-derlem + ozenli-derlem)
+#              - tascib/turkish-llm-dataset   (BellaTurca + Cosmos + FineWeb-2 Turkish)
+#              - vngrs/vngrs-web-corpus       (cleaned OSCAR + mC4)
+#            Repeated documents and sentences are removed across all of them before
+#            tokenization (see CELL 1 "dedup").
 #
 # HOW TO USE
 #   Copy each "CELL n" block below into its own Colab cell and run them in order.
@@ -24,8 +26,9 @@
 # + ~0.6 GB final model. The free 15 GB Drive is not enough; use a 100 GB plan.
 #
 # Licenses: vngrs-web-corpus is CC-BY-NC-SA-4.0 (non-commercial, share-alike);
-# tascib/turkish-llm-dataset is CC-BY-SA-4.0, and its sources keep their own terms
-# (FineWeb-2 is ODC-By 1.0). The mix is therefore non-commercial; credit all sources.
+# BellaTurca and tascib/turkish-llm-dataset are CC-BY-SA-4.0, and tascib's sources keep
+# their own terms (FineWeb-2 is ODC-By 1.0). The mix is therefore non-commercial;
+# credit all sources.
 # =============================================================================
 
 
@@ -46,7 +49,14 @@ FINAL_MODEL_PATH = f"{DRIVE_DIR}/ulgen_gdn_140m.pt"  # weights-only export (CELL
 LOCAL_DATA_DIR = "/content/data"                    # fast local disk, training reads from here
 HF_TMP_DIR = "/content/hf_tmp"                      # HF downloads, one shard / file at a time
 
-# --- data (64k tokenizer token counts) ---
+# --- data (64k tokenizer token counts, before duplicate removal) ---
+# turkish-nlp-suite/BellaTurca subsets, comma separated. "name" = whole subset,
+# "name:N" = an N GB sample spread through the subset, "" = don't use BellaTurca.
+#   akademik-derlem  3.8 GB  (~0.6B tokens)   theses and papers
+#   ozenli-derlem    4.7 GB  (~0.8B tokens)   curated websites
+#   temiz-oscar      50 GB   cleaned OSCAR    (overlaps vngrs, so sample it, e.g. ":2")
+#   temiz-mC4        130 GB  cleaned mC4      (overlaps vngrs, so sample it, e.g. ":2")
+BELLA = "akademik-derlem,ozenli-derlem"
 # vngrs/vngrs-web-corpus: read every Nth parquet row group of its 284 shards.
 #   5 -> ~5.0B tokens   10 -> ~2.5B (default)   20 -> ~1.2B   0 -> don't use it
 RG_STRIDE = 10
@@ -55,11 +65,19 @@ RG_STRIDE = 10
 #   50 -> ~1.3B tokens   100 -> ~2.6B (default)   200 -> ~5.2B   0 -> don't use it
 TASCIB_FILES = 100
 TASCIB_VAL_DOCS = 5000   # validation docs taken from every 20th selected tascib file
-# Changing any of these three makes CELL 6 rebuild the data (the old copy is replaced).
+# dedup: before tokenizing, drop documents seen before and remove every sentence of at
+# least DEDUP_MIN_CHARS characters that already appeared anywhere in the data (in any
+# source, train or val). Shorter sentences ("Evet.", "Teşekkürler.") are natural
+# repeats and stay. Uses ~1 GB RAM.
+DEDUP = True
+DEDUP_MIN_CHARS = 20     # 0 = deduplicate every sentence, however short
+# Changing BELLA, RG_STRIDE, TASCIB_FILES or the dedup settings makes CELL 6 rebuild
+# the data (the old copy is replaced).
 
 # --- training ---
 # tokens per optimizer step = BATCH_SIZE * SEQ_LEN * GRAD_ACCUM = 262,144
-# MAX_STEPS * tokens per step = ~5.2B tokens = about one pass over the data.
+# MAX_STEPS * tokens per step = ~5.2B tokens. With the default data (~6.5B tokens before
+# duplicate removal) that is close to one pass; CELL 6 prints the exact epoch count.
 BATCH_SIZE = 16          # micro-batch; if CUDA runs out of memory use 8 and GRAD_ACCUM = 32
 SEQ_LEN = 1024
 GRAD_ACCUM = 16
@@ -206,9 +224,10 @@ print("fla kernel OK")
 # %% =========================================================================
 # CELL 6: Training data (restore from Drive, or download + tokenize once)
 # =============================================================================
-# The first run downloads the vngrs parquet shards (all 284, ~1 at a time) and
-# TASCIB_FILES tascib JSONL files (~15 GB for 100, ~1 at a time) from Hugging Face,
-# tokenizes them with the 64k tokenizer and writes train.bin / val.bin / meta.json.
+# The first run downloads the BellaTurca subsets (~8.5 GB), TASCIB_FILES tascib JSONL
+# files (~15 GB for 100) and the vngrs parquet shards (all 284) from Hugging Face, one
+# file at a time, removes repeated documents and sentences, tokenizes the rest with the
+# 64k tokenizer and writes train.bin / val.bin / meta.json.
 # This takes a few hours, so do it on a CPU runtime.
 # Later sessions only copy the finished files from Drive (a few minutes).
 import json  # noqa: E402
@@ -221,11 +240,15 @@ def data_complete(folder):
     if not all(Path(folder, f).exists() for f in DATA_FILES):
         return False
     meta = json.loads(Path(folder, "meta.json").read_text())
+    dedup = meta.get("dedup")
     same = (meta.get("vocab_size") == 64000 and meta.get("rg_stride") == RG_STRIDE
-            and meta.get("tascib_files", 0) == TASCIB_FILES)
+            and meta.get("tascib_files", 0) == TASCIB_FILES and meta.get("bella", "") == BELLA
+            and (dedup is not None) == DEDUP
+            and (not DEDUP or dedup.get("min_sentence_chars") == DEDUP_MIN_CHARS))
     if not same:
-        print(f"{folder}: built with different settings "
-              f"(rg_stride={meta.get('rg_stride')}, tascib_files={meta.get('tascib_files', 0)}), ignoring it")
+        print(f"{folder}: built with different settings (bella={meta.get('bella', '')!r}, "
+              f"rg_stride={meta.get('rg_stride')}, tascib_files={meta.get('tascib_files', 0)}, "
+              f"dedup={dedup and dedup.get('min_sentence_chars')}), ignoring it")
     return same
 
 
@@ -251,9 +274,12 @@ else:
          "--out-dir", LOCAL_DATA_DIR,
          "--tmp-dir", HF_TMP_DIR,
          "--tokenizer", TOKENIZER_PATH,
-         "--rg-stride", RG_STRIDE,
+         "--bella", BELLA,
          "--tascib-files", TASCIB_FILES,
-         "--tascib-val-docs", TASCIB_VAL_DOCS], cwd=MODEL_DIR)
+         "--tascib-val-docs", TASCIB_VAL_DOCS,
+         "--rg-stride", RG_STRIDE,
+         "--dedup-min-chars", DEDUP_MIN_CHARS,
+         *([] if DEDUP else ["--no-dedup"])], cwd=MODEL_DIR)
     save_data_to_drive()
 
 meta = json.loads(Path(LOCAL_DATA_DIR, "meta.json").read_text())
@@ -262,7 +288,13 @@ n_train, n_val = meta["tokens"]["train"], meta["tokens"]["val"]
 tokens_per_step = BATCH_SIZE * SEQ_LEN * GRAD_ACCUM
 print(f"data ready | train {n_train / 1e9:.2f}B tokens | val {n_val / 1e6:.1f}M tokens")
 for source, c in meta.get("tokens_per_source", {}).items():
-    print(f"  {source:7s} train {c['train'] / 1e9:.2f}B ({c['train'] / n_train:.0%}) | val {c['val'] / 1e6:.1f}M")
+    print(f"  {source:22s} train {c['train'] / 1e9:.2f}B ({c['train'] / n_train:.0%}) | val {c['val'] / 1e6:.1f}M")
+if meta.get("dedup"):
+    print("dedup:", meta["dedup"]["filter"])
+    for source, st in meta["dedup"]["per_source"].items():
+        print(f"  {source:22s} repeated docs {st['docs_repeated']:,} | sentences removed "
+              f"{st['sentences_removed']:,} of {st['sentences_checked']:,} | "
+              f"text kept {st['chars_out'] / max(st['chars_in'], 1):.1%}")
 print(f"planned run: {MAX_STEPS:,} steps x {tokens_per_step:,} tokens = "
       f"{MAX_STEPS * tokens_per_step / 1e9:.2f}B tokens = {MAX_STEPS * tokens_per_step / n_train:.2f} epochs")
 

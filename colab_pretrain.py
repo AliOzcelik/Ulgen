@@ -16,13 +16,13 @@
 #
 #   Recommended order across sessions:
 #     Session 1 (CPU runtime is enough and cheaper): CELLS 1, 2, 3, 4, 6
-#         -> downloads + tokenizes both corpora once and stores them on Google Drive.
+#         -> downloads + tokenizes all three corpora once and stores them on Google Drive.
 #     Session 2+ (A100 GPU runtime): CELLS 1, 2, 3, 4, 5, 6, 7, 8, 9, 10
 #         -> CELL 6 then only copies the ready data from Drive to the local disk.
 #   If Colab disconnects mid-training: run CELLS 1-4, 6 and 8 again.
 #   Training resumes automatically from the last checkpoint on Drive.
 #
-# Google Drive space needed: ~10 GB data + ~2.6 GB checkpoints (last.pt + best.pt)
+# Google Drive space needed: ~12 GB data + ~2.6 GB checkpoints (last.pt + best.pt)
 # + ~0.6 GB final model. The free 15 GB Drive is not enough; use a 100 GB plan.
 #
 # Licenses: vngrs-web-corpus is CC-BY-NC-SA-4.0 (non-commercial, share-alike);
@@ -225,9 +225,10 @@ print("fla kernel OK")
 # CELL 6: Training data (restore from Drive, or download + tokenize once)
 # =============================================================================
 # The first run downloads the BellaTurca subsets (~8.5 GB), TASCIB_FILES tascib JSONL
-# files (~15 GB for 100) and the vngrs parquet shards (all 284) from Hugging Face, one
-# file at a time, removes repeated documents and sentences, tokenizes the rest with the
-# 64k tokenizer and writes train.bin / val.bin / meta.json.
+# files (~15 GB for 100) and only the selected row groups of the vngrs shards (~8.5 GB
+# at RG_STRIDE = 10) from Hugging Face, one file at a time, removes repeated documents
+# and sentences, tokenizes the rest with the 64k tokenizer and writes
+# train.bin / val.bin / meta.json.
 # This takes a few hours, so do it on a CPU runtime.
 # Later sessions only copy the finished files from Drive (a few minutes).
 import json  # noqa: E402
@@ -255,7 +256,8 @@ def data_complete(folder):
 def save_data_to_drive():
     print("saving tokenized data to Drive...")
     os.makedirs(DRIVE_DATA_DIR, exist_ok=True)
-    for f in ("train.bin", "val.bin", "meta.json"):  # meta.json last: marks the copy as complete
+    Path(DRIVE_DATA_DIR, "meta.json").unlink(missing_ok=True)  # an old meta.json must not vouch for new .bin files
+    for f in ("train.bin", "val.bin", "meta.json"):           # meta.json last: marks the copy as complete
         shutil.copy2(Path(LOCAL_DATA_DIR, f), Path(DRIVE_DATA_DIR, f))
 
 

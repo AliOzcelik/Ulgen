@@ -19,8 +19,9 @@ a sentence appears in several sources the first, cleanest copy is the one kept):
      --tascib-files 50 -> ~1.3B tokens   100 -> ~2.6B   200 -> ~5.2B   0 -> skip
    Validation = the first --tascib-val-docs documents of every 20th selected file.
 
-3. vngrs/vngrs-web-corpus (284 parquet shards, cleaned OSCAR + mC4, ~24B tokens).
-   Every --rg-stride-th row group is read. Validation = the first selected row group
+3. vngrs/vngrs-web-corpus (284 parquet shards, 85 GB, cleaned OSCAR + mC4, ~24B tokens).
+   Every --rg-stride-th row group is read; with --source hf only those row groups are
+   downloaded. Validation = the first selected row group
    of every 20th shard.
      --rg-stride 5 -> ~5.0B tokens   10 -> ~2.5B   20 -> ~1.2B   0 -> skip
 
@@ -182,18 +183,21 @@ class Deduplicator:
 
 # ----------------------------------------------------------------------------- sources
 
-def shard_paths(args):
-    """Yield (shard_index, parquet_path, delete_after) for local or HF vngrs shards."""
+def vngrs_shards(args):
+    """Yield (shard_index, parquet source) for the vngrs shards: local paths, or (--source hf)
+    remote files that pyarrow reads with HTTP range requests, so only the footer and the
+    selected row groups are downloaded (~1/--rg-stride of the 85 GB) and nothing hits the disk."""
     if args.source == "local":
         paths = sorted(glob.glob(os.path.join(args.data_dir, "train-*.parquet")))
         for i, path in enumerate(paths[: args.limit_shards or None]):
-            yield i, path, False
+            yield i, path
     else:
-        from huggingface_hub import hf_hub_download
+        from huggingface_hub import HfFileSystem
+        fs = HfFileSystem()
         for i in range(args.limit_shards or N_SHARDS):
-            path = hf_hub_download(HF_REPO, f"data/train-{i:05d}-of-{N_SHARDS:05d}.parquet",
-                                   repo_type="dataset", local_dir=args.tmp_dir)
-            yield i, path, True                                 # delete: disk stays at ~1 shard
+            with fs.open(f"datasets/{HF_REPO}/data/train-{i:05d}-of-{N_SHARDS:05d}.parquet", "rb",
+                         block_size=4 << 20) as f:
+                yield i, f
 
 
 def tascib_selection(n):
@@ -395,13 +399,11 @@ def main():
     # ---- 3. vngrs-web-corpus (parquet) ----
     if args.rg_stride > 0:
         import pyarrow.parquet as pq
-        for si, path, delete_after in shard_paths(args):
-            pf = pq.ParquetFile(path)
+        for si, source in vngrs_shards(args):
+            pf = pq.ParquetFile(source)
             for j, rg in enumerate(range(0, pf.metadata.num_row_groups, args.rg_stride)):
                 split = "val" if (si % VAL_EVERY == 0 and j == 0) else "train"
                 write(pf.read_row_group(rg, columns=["text"]).column("text").to_pylist(), split, "vngrs")
-            if delete_after:
-                os.remove(path)
             progress(f"vngrs shard {si + 1}")
 
     for f in files.values():

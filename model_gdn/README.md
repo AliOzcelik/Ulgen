@@ -82,7 +82,7 @@ Colab (A100):
 git clone https://github.com/AliOzcelik/Ulgen.git && cd Ulgen/model_gdn
 pip install "torch>=2.9" sentencepiece pyarrow huggingface_hub flash-linear-attention
 python3 check_fla.py             # once: fla must match the PyTorch kernel
-python3 prepare_data.py --source hf --out-dir /content/data
+python3 prepare_data.py --source hf --out-dir /content/data --rg-stride 10 --tascib-files 100
 python3 train.py --data-dir /content/data --out-dir /content/drive/MyDrive/ulgen/checkpoints_gdn \
     --batch-size 16 --seq-len 1024 --grad-accum 16 --max-steps 20000 --warmup-steps 1000
 ```
@@ -100,4 +100,5 @@ steps. Also try a few prompts: Qwen found loss and generation quality don't alwa
 Things worth sweeping afterwards: `full_attn_every` (3 or 6), `gdn_heads` / `gdn_head_dim`
 (e.g. 12 × 64 for more, smaller memories), and the learning rate.
 
-Note: the corpus is licensed CC-BY-NC-SA-4.0 (non-commercial).
+Data: vngrs-web-corpus (CC-BY-NC-SA-4.0, non-commercial) plus tascib/turkish-llm-dataset
+(CC-BY-SA-4.0; see `prepare_data.py` for the mix options). Trained models are non-commercial.

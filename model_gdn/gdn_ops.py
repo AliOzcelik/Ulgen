@@ -111,7 +111,10 @@ def chunk_gated_delta_rule(q, k, v, g, beta, initial_state=None, chunk_size=64):
 def gated_delta_rule(q, k, v, g, beta, initial_state=None):
     if fla_chunk is not None and q.is_cuda:
         # fla expects [B, T, H, d] (not head-first) and returns the state as [B, H, dk, dv].
-        return fla_chunk(q, k, v, g.float(), beta.to(q.dtype), scale=q.shape[-1] ** -0.5,
+        # Its kernels need q, k, v and beta in one dtype, but under CUDA bf16 autocast
+        # F.normalize returns q and k in float32 while v stays bf16: cast to v's dtype.
+        dtype = v.dtype
+        return fla_chunk(q.to(dtype), k.to(dtype), v, g.float(), beta.to(dtype), scale=q.shape[-1] ** -0.5,
                          initial_state=initial_state, output_final_state=True)
     if q.shape[1] <= 16:
         return recurrent_gated_delta_rule(q, k, v, g, beta, initial_state)

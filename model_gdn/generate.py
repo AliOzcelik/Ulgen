@@ -72,7 +72,8 @@ def load_model(checkpoint, device, rope_scaling_factor=None):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--checkpoint", default=str(ROOT / "checkpoints_gdn" / "best.pt"))
+    ap.add_argument("--checkpoint", default="",
+                    help="default: ../checkpoints_gdn/best.pt, or last.pt if there is no best.pt")
     ap.add_argument("--tokenizer", default="", help="defaults to the one stored in the checkpoint")
     ap.add_argument("--prompt", default="Türkiye'nin başkenti")
     ap.add_argument("--interactive", action="store_true", help="read prompts from stdin until empty line")
@@ -89,6 +90,9 @@ def main():
     device = args.device or ("cuda" if torch.cuda.is_available()
                              else "mps" if torch.backends.mps.is_available() else "cpu")
     torch.manual_seed(args.seed)
+    if not args.checkpoint:
+        best = ROOT / "checkpoints_gdn" / "best.pt"
+        args.checkpoint = str(best if best.exists() else best.with_name("last.pt"))
     model, config, ckpt = load_model(args.checkpoint, device, args.rope_scaling_factor or None)
 
     tok_path = args.tokenizer or ckpt.get("tokenizer", "")
@@ -96,7 +100,7 @@ def main():
         tok_path = str(TOKENIZERS[config.vocab_size])
     sp = spm.SentencePieceProcessor(model_file=tok_path)
     context_len = int(config.max_seq_len * max(config.rope_scaling_factor, 1.0))
-    print(f"step {ckpt['step']} | val loss {ckpt['best_val']:.3f} | device {device} | context {context_len}\n")
+    print(f"step {ckpt['step']} | best val loss so far {ckpt['best_val']:.3f} | device {device} | context {context_len}\n")
 
     def run(prompt):
         # training data separates documents with </s>, so </s> + prompt = "a new document starts"

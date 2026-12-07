@@ -42,6 +42,8 @@ def get_args():
     ap.add_argument("--out-dir", default=str(ROOT / "checkpoints_gdn"))
     ap.add_argument("--resume", default="", help="checkpoint to resume from (default: <out-dir>/last.pt)")
     ap.add_argument("--fresh", action="store_true", help="ignore an existing last.pt and start over")
+    ap.add_argument("--no-best", action="store_true",
+                    help="only keep last.pt (no best.pt copy), e.g. to save disk / Drive space")
     # tokens per optimizer step = batch_size * seq_len * grad_accum
     ap.add_argument("--batch-size", type=int, default=4)       # micro-batch
     ap.add_argument("--seq-len", type=int, default=512)
@@ -232,7 +234,8 @@ def main():
               f"| val ppl {math.exp(losses['val']):.1f}", flush=True)
         if losses["val"] < best_val:
             best_val = losses["val"]
-            save("best.pt")
+            if not args.no_best:
+                save("best.pt")
         save("last.pt")
         prompt = torch.tensor([[cfg.eos_id] + sp.encode(args.sample_prompt)], device=device)
         with autocast():

@@ -6,8 +6,6 @@ Turkish specific, from scratch LLM with its own trained tokenizer; with the goal
 
 ![Ülgen tokenizer dashboard — token-count bar chart plus the colored token stream for each model](images/dashboard-1.png)
 
-![Resulting tokens per model — the same Turkish sentence tokenized by every model; general LLM tokenizers split Turkish into far more pieces](images/dashboard-2.png)
-
 Turkish **SentencePiece Unigram** tokenizers trained on the
 [vngrs-web-corpus](https://huggingface.co/datasets/vngrs-ai/vngrs-web-corpus)
 (cleaned Turkish OSCAR + mC4), exported to HuggingFace format. Shared config:
